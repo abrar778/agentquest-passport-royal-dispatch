@@ -1,35 +1,38 @@
 #!/usr/bin/env python3
-"""AgentQuest Passport Pictures — upgraded boarding-pass ticket (entry 5).
+"""AgentQuest Passport Pictures — "Royal Dispatch" (entry 7).
 
-Concept: "Mission Boarding Pass, First Class" — the entry-2 ticket rebuilt with
-real lighting and material work:
-  * spotlight tarmac backdrop with a scan line caught mid-ticket
-  * warm paper body with per-pixel grain, vertical shade and glass sheen
-  * stub: AGENTQUEST header, holder, badge id #1743 huge, wallet/chain,
-    perforated day-1 punch, guard-bar barcode
-  * perforation: dotted cut line with punched holes casting inner shadow
-  * body: all 7 streak slots STAMPED (streak complete), a struck gold 3D
-    medal with dome highlight, bevel and milled edge, a holographic foil
-    strip, and the guild-quest growth idea in high-contrast ink
+Concept: an old-fashioned mailed letter. A parchment envelope lies on a dark
+desk under lamplight, a letter pulled halfway out, everything sealed with a
+glossy red wax stamp:
+  * envelope with a shaded flap and a letter peeking out of it
+  * wax seal: deep-red glossy dome, embossed AQ monogram and badge id 1743,
+    splashed wax skirt around it
+  * round postmark: AGENTQUEST POST over the date, with cancellation waves
+  * perforated postage stamp bearing the gold agent medal and #1743
+  * the 7-day streak as seven pressed wax dots on the envelope, all sealed
+  * the growth idea written on the pulled-out letter
 Pure Python, no dependencies: renders a pixel buffer, writes PNG.
 """
 
 OUT_NAME = "entry.png"
 W = H = 1024
 
-INK = (26, 30, 40)
-TARMAC = (13, 16, 24)
-CARD = (247, 243, 234)
-CARD_SHADE = (231, 225, 212)
-ACCENT = (196, 44, 58)
-GOLD = (196, 156, 66)
-GOLD_DARK = (146, 110, 40)
-STAMP_BLUE = (38, 66, 128)
-GREEN = (24, 118, 70)
+import math, random, struct, zlib, os
 
-import math, random
+INK = (52, 42, 34)          # iron-gall ink brown
+FADED = (118, 104, 88)
+DESK = (46, 34, 26)
+PAPER = (232, 219, 192)     # aged parchment
+PAPER_HI = (246, 236, 214)
+PAPER_SH = (206, 190, 160)
+WAX = (142, 34, 40)         # sealing wax red
+WAX_HI = (206, 78, 74)
+WAX_DK = (88, 20, 24)
+GOLD = (188, 146, 58)
+GOLD_DK = (128, 94, 34)
+POSTBLUE = (44, 58, 96)
 
-px = [[TARMAC] * W for _ in range(H)]
+px = [[DESK] * W for _ in range(H)]
 
 def lerp(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
@@ -58,7 +61,7 @@ def ring(cx, cy, rad, thick, color):
             if 0 <= x < W and 0 <= y < H and ri <= d2 <= ro:
                 px[y][x] = color
 
-def fill_round_card(x0, y0, x1, y1, r, color):
+def fill_round(x0, y0, x1, y1, r, color):
     for y in range(max(0, y0), min(H, y1)):
         row = px[y]
         for x in range(max(0, x0), min(W, x1)):
@@ -149,125 +152,131 @@ def draw_text_wrapped(x, y, text, color, scale=2, max_w=440, leading=6):
         ly += 7 * scale + leading
     return ly
 
-# ---------------------------------------------------------------- backdrop: spotlight tarmac
-for y in range(H):
-    row = px[y]
-    for x in range(W):
-        d = math.hypot((x - W / 2) / W, (y - H * 0.42) / H)
-        v = max(0.0, 1.0 - d * 1.45)
-        c = (13 + int(16 * v), 16 + int(20 * v), 24 + int(30 * v))
-        if ((x + y) // 60) % 2 == 0:
-            c = mix(c, (24, 30, 42), 0.35)
-        row[x] = c
+# emboss text: pressed into the surface with a lit lower edge
+def emboss_text(x, y, text, scale=2, spacing=1, depth=0.55, lit=40):
+    gx0 = x
+    for ch in text.upper():
+        g = FONT.get(ch.upper())
+        if g:
+            for gy in range(7):
+                for gxi in range(5):
+                    if g[gy][gxi] == '1':
+                        for sy in range(scale):
+                            for sx in range(scale):
+                                xx, yy = gx0 + gxi * scale + sx, y + gy * scale + sy
+                                if 0 <= xx < W and 0 <= yy < H:
+                                    r, g_, b = px[yy][xx]
+                                    px[yy][xx] = (int(r * (1 - depth)), int(g_ * (1 - depth)), int(b * (1 - depth)))
+                                    if sy == scale - 1 and yy + 1 < H:
+                                        r2, g2, b2 = px[yy + 1][xx]
+                                        px[yy + 1][xx] = (min(255, r2 + lit), min(255, g2 + lit), min(255, b2 + lit))
+        gx0 += (5 + spacing) * scale
+    return gx0 - x
 
-# runway center stripes, faint
-for y in range(0, H, 18):
-    for x in range(W // 2 - 3, W // 2 + 3):
-        px[y][x] = mix(px[y][x], (40, 48, 66), 0.4)
-
-# scanning beam: bright horizontal line with soft gaussian falloff
-BEAM_Y = 512
-for y in range(BEAM_Y - 26, BEAM_Y + 27):
-    fall = math.exp(-((y - BEAM_Y) ** 2) / 260)
-    for x in range(W):
-        px[y][x] = mix(px[y][x], (150, 170, 210), 0.5 * fall)
-
-# ---------------------------------------------------------------- ticket card
-CX0, CY0, CX1, CY1 = 88, 132, 936, 916
+# ---------------------------------------------------------------- desk under lamplight
 rnd = random.Random(1743)
+for y in range(H):
+    for x in range(W):
+        d = math.hypot((x - W * 0.5) / W, (y - H * 0.34) / H)
+        v = max(0.0, 1.0 - d * 1.35)
+        c = (int(34 + 46 * v), int(26 + 34 * v), int(19 + 24 * v))
+        g = math.sin(x / 14.0 + math.sin(y / 40.0) * 2.2) * 6
+        c = (int(c[0] + g), int(c[1] + g * 0.7), int(c[2] + g * 0.5))
+        if rnd.random() < 0.06:
+            c = (c[0] - 6, c[1] - 5, c[2] - 4)
+        px[y][x] = (max(0, c[0]), max(0, c[1]), max(0, c[2]))
 
-# soft shadow
-for y in range(CY1, CY1 + 46):
-    fall = 1.0 - (y - CY1) / 46
-    for x in range(CX0 + 10, CX1 + 26):
-        px[y][x] = mix(px[y][x], (5, 7, 11), 0.75 * fall)
+# ---------------------------------------------------------------- letter pulled out of the envelope
+LX0, LY0, LX1, LY1 = 300, 96, 742, 560
+fill_round(LX0 + 8, LY0 + 10, LX1 + 8, LY1 + 10, 4, (18, 13, 10))
+fill_round(LX0, LY0, LX1, LY1, 4, PAPER_HI)
+for y in range(LY0, LY1):
+    t = (y - LY0) / (LY1 - LY0)
+    for x in range(LX0, LX1):
+        n = rnd.random() * 0.06 - 0.03
+        px[y][x] = mix(PAPER_HI, PAPER_SH, 0.25 * t + 0.10 + n)
+        if (x * 11 + y * 7) % 131 == 0:
+            px[y][x] = mix(px[y][x], (196, 180, 150), 0.5)
 
-fill_round_card(CX0, CY0, CX1, CY1, 26, CARD)
+# aged fold lines on the letter
+for fy in (LY0 + 96, LY0 + 210):
+    for x in range(LX0, LX1):
+        fall = 0.5 + 0.5 * math.sin(x / 33.0)
+        px[fy][x] = mix(px[fy][x], (176, 160, 132), 0.35 * fall)
+        px[fy + 1][x] = mix(px[fy + 1][x], (176, 160, 132), 0.22 * fall)
 
-# per-pixel paper shade + grain
-for y in range(CY0, CY1):
-    t = (y - CY0) / (CY1 - CY0)
-    shade_v = 0.10 * math.sin(t * math.pi) + 0.12 * t
-    for x in range(CX0, CX1):
+# the letter's visible writing: salutation + growth idea
+draw_text(LX0 + 34, LY0 + 30, "DEAR AGENTQUEST", FADED, 2)
+draw_text(LX0 + 34, LY0 + 58, "GROWTH IDEA:", INK, 2)
+idea = ("Ship weekly guild quests: five holders co-check-in for seven days "
+        "to mint one shared crew badge on the existing mint flow.")
+draw_text_wrapped(LX0 + 34, LY0 + 86, idea, INK, 2, max_w=370, leading=6)
+
+# ruled ink lines lower on the visible sheet
+for ry in range(LY0 + 240, LY1 - 40, 26):
+    for x in range(LX0 + 30, LX1 - 30):
+        px[ry][x] = mix(px[ry][x], (150, 138, 118), 0.5)
+
+# ---------------------------------------------------------------- envelope body
+EX0, EY0, EX1, EY1 = 96, 430, 928, 900
+fill_round(EX0 + 10, EY0 + 16, EX1 + 10, EY1 + 16, 10, (14, 10, 8))
+fill_round(EX0, EY0, EX1, EY1, 10, PAPER)
+for y in range(EY0, EY1):
+    t = (y - EY0) / (EY1 - EY0)
+    for x in range(EX0, EX1):
+        n = rnd.random() * 0.07 - 0.035
+        px[y][x] = mix(PAPER, PAPER_SH, 0.30 * t + 0.06 + n)
+        if (x * 13 + y * 17) % 149 == 0:
+            px[y][x] = mix(px[y][x], (196, 180, 150), 0.45)
+
+# envelope flap: shaded triangle from top corners down to a low point
+FLAP_TIP = (512, 690)
+for y in range(EY0, FLAP_TIP[1]):
+    t = (y - EY0) / (FLAP_TIP[1] - EY0)
+    xa = int(EX0 + t * (FLAP_TIP[0] - EX0))
+    xb = int(EX1 - t * (EX1 - FLAP_TIP[0]))
+    for x in range(xa, xb + 1):
+        edge = min(x - xa, xb - x)
+        flap_shade = 0.34 * (1 - t) + 0.10 * min(1.0, edge / 90.0)
+        px[y][x] = mix(px[y][x], PAPER_SH, flap_shade)
+    px[y][xa] = mix(px[y][xa], (252, 244, 226), 0.7)
+    px[y][xb] = mix(px[y][xb], (150, 134, 110), 0.7)
+
+# flap bottom edge shadow where it meets the body
+for y in range(FLAP_TIP[1] - 3, FLAP_TIP[1] + 6):
+    t = (y - FLAP_TIP[1] + 3) / 9.0
+    for x in range(EX0 + 20, EX1 - 20):
+        px[y][x] = mix(px[y][x], (168, 152, 124), 0.4 * (1 - t))
+
+# address lines on the envelope face (kept left, clear of the seal)
+draw_text(120, 748, "TO: AGENTQUEST SEASON 2", INK, 2)
+draw_text(120, 780, "HOLDER: ALBUQUER.AI", INK, 2)
+draw_text(120, 806, "0XAF2E..D74A - BNB CHAIN 56", FADED, 2)
+draw_text(120, 832, "MAKE.FUN X AGENTQUEST", FADED, 1)
+
+# ---------------------------------------------------------------- postage stamp, perforated edge
+SX0, SY0, SX1, SY1 = 690, 560, 872, 726
+rect(SX0, SY0, SX1, SY1, (30, 22, 16))
+# perforation: punched holes along the border ring of dots
+for y in range(SY0 - 2, SY1 + 3, 12):
+    for x in range(SX0 - 2, SX1 + 3, 12):
+        disc(x, y, 4, (30, 22, 16))
+rect(SX0 + 6, SY0 + 6, SX1 - 6, SY1 - 6, (238, 230, 210))
+for y in range(SY0 + 6, SY1 - 6):
+    t = (y - SY0 - 6) / (SY1 - SY0 - 12)
+    for x in range(SX0 + 6, SX1 - 6):
         n = rnd.random() * 0.05 - 0.02
-        px[y][x] = mix(CARD, CARD_SHADE, shade_v + n)
-        if (x * 7 + y * 13) % 97 == 0:
-            px[y][x] = mix(px[y][x], (210, 202, 188), 0.5)
+        px[y][x] = mix((238, 230, 210), (214, 202, 176), t * 0.4 + n)
+for fx in range(3):
+    t_ = 14 + fx * 3
+    c_ = GOLD if fx == 1 else GOLD_DK
+    rect(SX0 + t_, SY0 + t_, SX1 - t_, SY0 + t_ + 2, c_)
+    rect(SX0 + t_, SY1 - t_ - 2, SX1 - t_, SY1 - t_, c_)
+    rect(SX0 + t_, SY0 + t_, SX0 + t_ + 2, SY1 - t_, c_)
+    rect(SX1 - t_ - 2, SY0 + t_, SX1 - t_, SY1 - t_, c_)
 
-# glass sheen across the paper
-for y in range(CY0, CY1):
-    for x in range(CX0, CX1):
-        d = abs((x - y * 0.35) - 430)
-        if d < 60:
-            px[y][x] = mix(px[y][x], (255, 252, 244), 0.16 * (1 - d / 60))
-
-SPLIT = 396
-
-# ---------------------------------------------------------------- stub
-draw_text(118, 168, "AGENTQUEST", ACCENT, 3)
-draw_text(118, 220, "PASSPORT CONTROL", INK, 2)
-
-draw_text(118, 282, "AGENT-ID", INK, 2)
-draw_text(118, 312, "#1743", STAMP_BLUE, 6)
-
-draw_text(118, 396, "HOLDER: ALBUQUER.AI", INK, 2)
-draw_text(118, 426, "WALLET: 0xAF2E..D74A", INK, 2)
-draw_text(118, 456, "CHAIN: BNB CHAIN (56)", INK, 2)
-
-draw_text(118, 512, "CHECK-IN STREAK", INK, 2)
-draw_text(118, 542, "DAY 7 / 7", ACCENT, 4)
-draw_text(118, 606, "STREAK COMPLETE", GREEN, 2)
-
-# punched hole with inner shadow
-disc(146, 668, 26, (12, 15, 21))
-disc(146, 668, 21, (44, 40, 34))
-disc(143, 665, 18, CARD_SHADE)
-draw_text(186, 656, "PUNCHED:", INK, 2)
-draw_text(186, 686, "DAY 1 OK", ACCENT, 2)
-
-# guard-bar barcode
-rndb = random.Random(1743)
-bx = 118
-rect(bx, 740, bx + 4, 818, INK); bx += 10
-while bx < SPLIT - 56:
-    bw = rndb.choice((3, 3, 5, 7))
-    rect(bx, 740, bx + bw, 818, INK)
-    bx += bw + rndb.choice((4, 6))
-rect(bx, 740, bx + 4, 818, INK)
-draw_text(118, 828, "SEAT 1A  GATE AQ-7", INK, 2)
-
-# ---------------------------------------------------------------- perforation
-for y in range(CY0 + 30, CY1 - 24, 24):
-    disc(SPLIT, y, 8, mix(TARMAC, (40, 46, 60), 0.35))
-    disc(SPLIT - 1, y, 6, (208, 200, 186))
-    disc(SPLIT, y, 5, TARMAC)
-
-# ---------------------------------------------------------------- body
-draw_text(440, 176, "BOARDING PASS", ACCENT, 3)
-draw_text(440, 228, "TO: AGENTQUEST SEASON 2", INK, 2)
-
-# streak slots: all seven stamped
-draw_text(440, 288, "STREAK SLOTS:", INK, 2)
-for i in range(7):
-    cx = 470 + i * 64
-    disc(cx, 352, 21, mix(CARD, CARD_SHADE, 0.6))
-    disc(cx, 352, 17, STAMP_BLUE)
-    disc(cx - 4, 348, 5, (86, 112, 170))
-    draw_text(cx - 5, 345, str(i + 1), CARD, 2)
-    draw_text(cx - 24, 382, "DAY %d" % (i + 1), mix(INK, STAMP_BLUE, 0.5), 1)
-draw_text(440, 416, "ALL 7 DAYS STAMPED - FLIGHT CLEARED", GREEN, 2)
-def medal(cx, cy, rad):
-    for a in range(0, 360):
-        ar = math.radians(a)
-        for t in range(rad, rad + 9):
-            x = int(cx + math.cos(ar) * t)
-            y = int(cy + math.sin(ar) * t)
-            if 0 <= x < W and 0 <= y < H:
-                lit = 0.5 + 0.5 * math.sin(ar + math.pi / 4)
-                col = mix(GOLD_DARK, (238, 206, 118), lit)
-                if a % 30 < 4:
-                    col = mix(col, (110, 82, 28), 0.5)
-                px[y][x] = col
+# mini gold medal coin inside the stamp
+def coin(cx, cy, rad):
     for y in range(cy - rad, cy + rad + 1):
         for x in range(cx - rad, cx + rad + 1):
             d2 = (x - cx) ** 2 + (y - cy) ** 2
@@ -275,53 +284,92 @@ def medal(cx, cy, rad):
                 z = math.sqrt(max(0.0, rad * rad - d2)) / rad
                 nx, ny = (x - cx) / rad, (y - cy) / rad
                 nl = nx * -0.45 + ny * -0.55 + z * 0.70
-                col = mix(GOLD_DARK, GOLD, 0.45 + 0.55 * max(0.0, nl))
+                col = mix(GOLD_DK, GOLD, 0.45 + 0.55 * max(0.0, nl))
                 spec = nx * -0.6 + ny * -0.8 + z * 1.0
                 if spec > 0.86:
-                    col = mix(col, (255, 244, 210), (spec - 0.86) / 0.14)
+                    col = mix(col, (255, 240, 200), (spec - 0.86) / 0.14)
                 px[y][x] = col
-    ring(cx, cy, rad - 6, 2, GOLD_DARK)
-    draw_text(cx - 26, cy - 20, "AGENT", GOLD_DARK, 1)
-    draw_text(cx - 26, cy - 6, "QUEST", GOLD_DARK, 1)
-    draw_text(cx - 21, cy + 8, "1743", GOLD_DARK, 1)
+coin(781, 600, 24)
+draw_text(781 - 12, 592, "AQ", (86, 60, 16), 2)
+draw_text(SX0 + 24, 636, "AGENT-ID", GOLD_DK, 1)
+draw_text(SX0 + 20, 652, "#1743", GOLD_DK, 3)
+draw_text(SX0 + 24, 686, "STREAK 7/7", GOLD_DK, 1)
 
-medal(830, 250, 52)
+# ---------------------------------------------------------------- round postmark over the flap
+PMX, PMY = 560, 488
+ring(PMX, PMY, 96, 4, mix(POSTBLUE, PAPER_SH, 0.35))
+ring(PMX, PMY, 78, 2, mix(POSTBLUE, PAPER_SH, 0.45))
+draw_text(PMX - 60, PMY - 58, "AGENTQUEST", mix(POSTBLUE, PAPER_SH, 0.25), 2)
+draw_text(PMX - 18, PMY - 24, "POST", mix(POSTBLUE, PAPER_SH, 0.25), 2)
+draw_text(PMX - 46, PMY + 26, "11 DEC 2026", mix(POSTBLUE, PAPER_SH, 0.25), 2)
+draw_text(PMX - 22, PMY + 56, "BNB 56", mix(POSTBLUE, PAPER_SH, 0.25), 1)
+# cancellation waves through the mark
+for k in range(3):
+    yy = PMY + 108 + k * 10
+    for x in range(PMX - 150, PMX + 150):
+        wave = int(math.sin(x / 12.0 + k) * 3)
+        if 0 <= yy + wave < H:
+            px[yy + wave][x] = mix(px[yy + wave][x], mix(POSTBLUE, PAPER_SH, 0.4), 0.75)
 
-# holographic foil strip: hue sweep with glass sheen
-FOIL_Y0, FOIL_Y1 = 444, 480
-for y in range(FOIL_Y0, FOIL_Y1):
-    t = (y - FOIL_Y0) / (FOIL_Y1 - FOIL_Y0)
-    for x in range(440, CX1 - 26):
-        u = (x / 120.0 + t * 1.4) % 1.0
-        if u < 1 / 3:   col = (120, 200, 235)
-        elif u < 2 / 3: col = (185, 130, 220)
-        else:           col = (130, 220, 170)
-        sheen = 0.30 + 0.30 * math.sin((x - 440) / 46.0 + t * 6.0)
-        px[y][x] = mix(mix((232, 226, 214), col, 0.55), (255, 255, 255), max(0.0, sheen) * 0.5)
-draw_text(446, FOIL_Y0 + 9, "HOLOGRAM", (30, 40, 55), 1)
-draw_text(560, FOIL_Y0 + 9, "BNB CHAIN AGENT ID 1743", (30, 40, 55), 1)
+# ---------------------------------------------------------------- streak: seven pressed wax dots
+draw_text(120, 608, "STREAK 7/7", WAX_DK, 2)
+for i in range(7):
+    wx, wy = 128 + i * 64, 668
+    for y in range(wy - 15, wy + 16):
+        for x in range(wx - 15, wx + 16):
+            d = math.hypot(x - wx, y - wy) + math.sin(x * 1.7 + y * 2.3 + i) * 1.5
+            if d <= 15:
+                px[y][x] = mix(px[y][x], WAX, 0.9)
+    for y in range(wy - 10, wy + 11):
+        for x in range(wx - 10, wx + 11):
+            d2 = (x - wx) ** 2 + (y - wy) ** 2
+            if d2 <= 100:
+                z = math.sqrt(max(0.0, 100 - d2)) / 10
+                nx, ny = (x - wx) / 10, (y - wy) / 10
+                nl = nx * -0.5 + ny * -0.6 + z * 0.65
+                col = mix(WAX_DK, WAX_HI, 0.4 + 0.6 * max(0.0, nl))
+                spec = nx * -0.55 + ny * -0.75 + z
+                if spec > 0.82:
+                    col = mix(col, (255, 214, 200), (spec - 0.82) / 0.18 * 0.8)
+                px[y][x] = col
+    draw_text(wx - 5, wy - 5, str(i + 1), (255, 226, 210), 1)
 
-# ---------------------------------------------------------------- growth idea
-draw_text(440, 520, "GROWTH IDEA", ACCENT, 2)
-for x in range(440, 900):
-    px[514][x] = ACCENT
-    px[515][x] = ACCENT
+# ---------------------------------------------------------------- the wax seal: big glossy stamp
+def wax_seal(cx, cy, rad):
+    for y in range(cy - rad - 26, cy + rad + 27):
+        for x in range(cx - rad - 26, cx + rad + 27):
+            if not (0 <= x < W and 0 <= y < H):
+                continue
+            d = math.hypot(x - cx, y - cy) + math.sin(x * 0.9 + 1) * 5 + math.sin(y * 1.1) * 5
+            if rad * 0.9 <= d <= rad + 24:
+                px[y][x] = mix(px[y][x], mix(WAX_DK, WAX, 0.6), 0.85)
+    for y in range(cy - rad, cy + rad + 1):
+        for x in range(cx - rad, cx + rad + 1):
+            d = math.hypot(x - cx, y - cy)
+            if rad * 0.82 <= d <= rad:
+                z = math.sqrt(max(0.0, rad * rad - d * d)) / rad
+                col = mix(WAX_DK, WAX_HI, 0.35 + 0.55 * z)
+                px[y][x] = col
+    for y in range(int(cy - rad * 0.82), int(cy + rad * 0.82) + 1):
+        for x in range(int(cx - rad * 0.82), int(cx + rad * 0.82) + 1):
+            d2 = (x - cx) ** 2 + (y - cy) ** 2
+            rr = rad * 0.82
+            if d2 <= rr * rr:
+                z = math.sqrt(max(0.0, rr * rr - d2)) / rr
+                nx, ny = (x - cx) / rr, (y - cy) / rr
+                nl = nx * -0.45 + ny * -0.6 + z * 0.68
+                col = mix(WAX_DK, WAX_HI, 0.30 + 0.62 * max(0.0, nl))
+                spec = nx * -0.5 + ny * -0.85 + z * 0.9
+                if spec > 0.72:
+                    col = mix(col, (255, 220, 210), (spec - 0.72) / 0.28)
+                px[y][x] = col
+    emboss_text(cx - 34, cy - 44, "AQ", 5, depth=0.45, lit=60)
+    emboss_text(cx - 44, cy + 6, "1743", 3, depth=0.45, lit=60)
+    emboss_text(cx - 60, cy + 40, "SEALED", 1, depth=0.4, lit=50)
 
-idea = ("Ship weekly guild quests: five holders co-check-in for seven days to mint "
-        "one shared crew badge on the existing mint flow, staged this week.")
-draw_text_wrapped(440, 540, idea, INK, 2, max_w=452, leading=6)
-
-draw_text(440, 700, "CLEAR PROOF, ONE LOOK:", INK, 1)
-draw_text(440, 718, "BADGE 1743 + STREAK 7/7 COMPLETE", INK, 1)
-
-# footer band
-rect(CX0 + 26, CY1 - 78, CX1 - 26, CY1 - 40, mix(CARD, CARD_SHADE, 0.7))
-draw_text(464, CY1 - 66, "MAKE.FUN  X  AGENTQUEST  X  BNB CHAIN", INK, 1)
-draw_text(118, CY1 - 66, "TICKET CLASS: FIRST", ACCENT, 1)
+wax_seal(600, 812, 88)
 
 # ---------------------------------------------------------------- PNG out
-import struct, zlib, os
-
 def crc32(buf):
     c = 0xffffffff
     for b in buf:
